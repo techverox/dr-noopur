@@ -21,6 +21,7 @@ import * as h_admin_landing_pages from "@/lib/api/handlers/admin/landing-pages/r
 import * as h_admin_leads from "@/lib/api/handlers/admin/leads/route";
 import * as h_admin_media from "@/lib/api/handlers/admin/media/route";
 import * as h_admin_image_slots from "@/lib/api/handlers/admin/image-slots/route";
+import * as h_visual_editor from "@/lib/api/handlers/visual-editor/route";
 import * as h_admin_offers from "@/lib/api/handlers/admin/offers/route";
 import * as h_admin_pages from "@/lib/api/handlers/admin/pages/route";
 import * as h_admin_portfolio from "@/lib/api/handlers/admin/portfolio/route";
@@ -360,6 +361,18 @@ const ROUTES: RouteMatch[] = [
     segments: ["image-slots"],
     isDynamic: false,
     handlers: h_admin_image_slots,
+  },
+  {
+    pattern: "visual-editor",
+    segments: ["visual-editor"],
+    isDynamic: false,
+    handlers: h_visual_editor,
+  },
+  {
+    pattern: "admin/visual-editor",
+    segments: ["admin","visual-editor"],
+    isDynamic: false,
+    handlers: h_visual_editor,
   },
   {
     pattern: "health",

@@ -33,6 +33,7 @@ export const COLLECTIONS = {
   ADMIN_CREDENTIALS: "adminCredentials",
   INSTAGRAM_POSTS: "instagramPosts",
   IMAGE_SLOTS: "imageSlots",
+  VISUAL_OVERRIDES: "visual_overrides",
 } as const;
 
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];

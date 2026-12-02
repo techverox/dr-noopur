@@ -10,6 +10,7 @@ import { getCmsSiteSettings } from "@/lib/services/cmsService";
 import { CustomCodeInjector } from "@/components/analytics/CustomCodeInjector";
 import { LiveSyncListener } from "@/components/sync/LiveSyncListener";
 import { WhatsAppButton } from "@/components/ui/WhatsAppButton";
+import { VisualEditorProvider } from "@/components/visual-editor/VisualEditorProvider";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -54,7 +55,9 @@ export default async function RootLayout({
         <Suspense fallback={null}>
           <AnalyticsTracker />
         </Suspense>
-        {children}
+        <VisualEditorProvider>
+          {children}
+        </VisualEditorProvider>
         <WhatsAppButton variant="floating" />
       </body>
     </html>
