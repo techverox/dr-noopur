@@ -150,15 +150,35 @@ export function VisualEditorProvider({
   const refreshOverrides = useCallback(async () => {
     if (isAdminOrApi) return;
     const mode = isEditMode ? "draft" : "published";
+    const cacheKey = `ve_published_v1:${currentPagePath}`;
+
+    // Instant 0ms localStorage hydration on public pages
+    if (!isEditMode && typeof window !== "undefined") {
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            setOverrides(parsed);
+          }
+        }
+      } catch {}
+    }
+
     try {
       const res = await fetch(
-        `/api/visual-editor?page=${encodeURIComponent(currentPagePath)}&mode=${mode}`,
+        `/api/visual-editor?page=${encodeURIComponent(currentPagePath)}&mode=${mode}&_t=${Date.now()}`,
         { cache: "no-store" }
       );
       if (!res.ok) return;
       const data = await res.json();
       if (data.success && Array.isArray(data.items)) {
         setOverrides(data.items);
+        if (!isEditMode && typeof window !== "undefined") {
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(data.items));
+          } catch {}
+        }
       }
     } catch {
       // Fail silently so normal site never breaks
@@ -168,6 +188,35 @@ export function VisualEditorProvider({
   useEffect(() => {
     refreshOverrides();
   }, [refreshOverrides]);
+
+  // Real-time cross-tab sync via BroadcastChannel & localStorage
+  useEffect(() => {
+    if (isAdminOrApi || isEditMode || typeof window === "undefined") return;
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("drn_visual_editor_sync");
+      channel.onmessage = (event) => {
+        if (event.data?.type === "VISUAL_EDITOR_PUBLISHED") {
+          refreshOverrides();
+        }
+      };
+    } catch {}
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "drn_visual_editor_sync_ts") {
+        refreshOverrides();
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      try {
+        channel?.close();
+      } catch {}
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [isAdminOrApi, isEditMode, refreshOverrides]);
 
   // Apply overrides to DOM + watch for dynamic client renders
   useEffect(() => {
@@ -198,6 +247,37 @@ export function VisualEditorProvider({
 
   const saveDraft = useCallback(
     async (input: UpsertVisualDraftInput): Promise<ResolvedVisualOverride | null> => {
+      // 0ms Optimistic UI update
+      const optimisticId = `opt:${input.pagePath}:${input.elementKey}`;
+      const optimisticItem: ResolvedVisualOverride = {
+        id: optimisticId,
+        pagePath: input.pagePath,
+        elementKey: input.elementKey,
+        type: input.type,
+        text: input.text,
+        href: input.href,
+        image: input.image,
+        style: input.style,
+        hasDraftChanges: true,
+        isPublished: false,
+        updatedAt: new Date().toISOString(),
+      };
+
+      setOverrides((prev) => {
+        const idx = prev.findIndex(
+          (item) =>
+            item.pagePath === input.pagePath &&
+            item.elementKey === input.elementKey
+        );
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...optimisticItem, id: next[idx].id };
+          return next;
+        }
+        return [...prev, optimisticItem];
+      });
+      showToast("Draft saved");
+
       setIsSaving(true);
       try {
         const res = await fetch("/api/visual-editor", {
@@ -211,7 +291,12 @@ export function VisualEditorProvider({
         }
         const saved: ResolvedVisualOverride = data.item;
         setOverrides((prev) => {
-          const idx = prev.findIndex((item) => item.id === saved.id);
+          const idx = prev.findIndex(
+            (item) =>
+              item.id === saved.id ||
+              (item.pagePath === saved.pagePath &&
+                item.elementKey === saved.elementKey)
+          );
           if (idx >= 0) {
             const next = [...prev];
             next[idx] = saved;
@@ -219,7 +304,6 @@ export function VisualEditorProvider({
           }
           return [...prev, saved];
         });
-        showToast("Draft saved");
         return saved;
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Error saving draft");
@@ -484,6 +568,17 @@ export function VisualEditorProvider({
       const data = await res.json();
       if (res.ok && data.success) {
         await refreshOverrides();
+        // Update localStorage + broadcast to any open live tabs immediately
+        try {
+          localStorage.removeItem(`ve_published_v1:${currentPagePath}`);
+          localStorage.setItem("drn_visual_editor_sync_ts", String(Date.now()));
+          const channel = new BroadcastChannel("drn_visual_editor_sync");
+          channel.postMessage({
+            type: "VISUAL_EDITOR_PUBLISHED",
+            pagePath: currentPagePath,
+          });
+          channel.close();
+        } catch {}
         showToast(`Published ${data.publishedCount || 0} change(s) live!`);
       } else {
         showToast(data.error || "Publish failed");

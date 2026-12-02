@@ -1,9 +1,8 @@
-import path from "path";
-import fs from "fs/promises";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePermission } from "@/lib/auth/rbac";
 import { recordAuditLog } from "@/lib/services/auditLogService";
+import { uploadMediaFile } from "@/lib/services/mediaService";
 import {
   getVisualOverridesForPage,
   upsertVisualDraft,
@@ -92,13 +91,20 @@ export async function GET(request: NextRequest) {
     const items = await getVisualOverridesForPage(pagePath, modeParam);
     const pendingDraftCount = items.filter((item) => item.hasDraftChanges).length;
 
-    return NextResponse.json({
-      success: true,
-      pagePath,
-      mode: modeParam,
-      pendingDraftCount,
-      items,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        pagePath,
+        mode: modeParam,
+        pendingDraftCount,
+        items,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.error("[/api/visual-editor GET] Error:", error);
     return NextResponse.json(
@@ -192,18 +198,23 @@ export async function POST(request: NextRequest) {
       }
 
       const buffer = Buffer.from(await file.arrayBuffer());
-      const ext = path.extname(file.name).toLowerCase() || ".webp";
-      const safeBase = path
-        .basename(file.name, ext)
-        .replace(/[^a-zA-Z0-9_-]/g, "-")
-        .slice(0, 40);
-      const fileName = `ve-${safeBase || "image"}-${Date.now()}${ext}`;
+      const uploadRes = await uploadMediaFile({
+        buffer,
+        fileName: file.name,
+        mimeType: file.type,
+        altText: alt || "",
+        title: `Visual Editor Upload (${elementKey || "image"})`,
+        uploadedBy: guard.user?.email || "admin",
+      });
 
-      const uploadDir = path.join(process.cwd(), "public", "uploads", "visual-editor");
-      await fs.mkdir(uploadDir, { recursive: true });
-      await fs.writeFile(path.join(uploadDir, fileName), buffer);
+      if (!uploadRes.success || !uploadRes.item?.url) {
+        return NextResponse.json(
+          { success: false, error: uploadRes.error || "Image upload failed." },
+          { status: 400 }
+        );
+      }
 
-      const publicUrl = `/uploads/visual-editor/${fileName}`;
+      const publicUrl = uploadRes.item.url;
 
       let savedItem = null;
       if (pagePath && elementKey) {
@@ -251,7 +262,7 @@ export async function POST(request: NextRequest) {
       );
 
       if (guard.user) {
-        await recordAuditLog({
+        void recordAuditLog({
           actor: {
             uid: guard.user.uid,
             email: guard.user.email,

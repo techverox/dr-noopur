@@ -118,13 +118,14 @@ function projectOverride(
 
 function revalidateTargetPaths(pagePath?: string): void {
   invalidateFirestoreCache();
-  revalidateWebsitePages();
-  if (pagePath && pagePath !== "*") {
-    try {
+  try {
+    if (!pagePath || pagePath === "*") {
+      revalidateWebsitePages();
+    } else {
       revalidatePath(normalizePagePath(pagePath), "page");
-    } catch {
-      // Ignore outside Next.js request context
     }
+  } catch {
+    // Ignore outside Next.js request context
   }
 }
 
@@ -290,6 +291,7 @@ export async function publishVisualChanges(
   }
 
   let publishedCount = 0;
+  const batch = db ? db.batch() : null;
 
   for (const item of targets) {
     const updated: VisualOverrideItem = stripUndefined({
@@ -307,17 +309,20 @@ export async function publishVisualChanges(
 
     devVisualStore.set(item.id, updated);
 
-    if (db) {
-      try {
-        await db
-          .collection(COLLECTIONS.VISUAL_OVERRIDES)
-          .doc(item.id)
-          .set(updated, { merge: true });
-      } catch (err) {
-        tripFirestoreQuotaBreaker(err);
-      }
+    if (db && batch) {
+      batch.set(db.collection(COLLECTIONS.VISUAL_OVERRIDES).doc(item.id), updated, {
+        merge: true,
+      });
     }
     publishedCount++;
+  }
+
+  if (batch && publishedCount > 0) {
+    try {
+      await batch.commit();
+    } catch (err) {
+      tripFirestoreQuotaBreaker(err);
+    }
   }
 
   revalidateTargetPaths(pagePath);
