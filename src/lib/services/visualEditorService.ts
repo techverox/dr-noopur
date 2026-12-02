@@ -263,14 +263,11 @@ export async function publishVisualChanges(
 
   if (db) {
     try {
-      let query = db
+      // Single-field query avoids requiring a Firestore composite index
+      const snap = await db
         .collection(COLLECTIONS.VISUAL_OVERRIDES)
-        .where("hasDraftChanges", "==", true);
-      if (pagePath) {
-        const targetPaths = pagePath === "*" ? ["*"] : [pagePath, "*"];
-        query = query.where("pagePath", "in", targetPaths);
-      }
-      const snap = await query.get();
+        .where("hasDraftChanges", "==", true)
+        .get();
       snap.forEach((doc) => {
         targets.push({ ...(doc.data() as VisualOverrideItem), id: doc.id });
       });

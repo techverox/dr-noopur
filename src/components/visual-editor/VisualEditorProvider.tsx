@@ -152,17 +152,21 @@ export function VisualEditorProvider({
     const mode = isEditMode ? "draft" : "published";
     const cacheKey = `ve_published_v1:${currentPagePath}`;
 
-    // Instant 0ms localStorage hydration on public pages
+    // Clear stale overrides from previous route, then hydrate from localStorage if available
     if (!isEditMode && typeof window !== "undefined") {
       try {
         const cached = localStorage.getItem(cacheKey);
         if (cached) {
           const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) {
-            setOverrides(parsed);
-          }
+          setOverrides(Array.isArray(parsed) ? parsed : []);
+        } else {
+          setOverrides([]);
         }
-      } catch {}
+      } catch {
+        setOverrides([]);
+      }
+    } else {
+      setOverrides([]);
     }
 
     try {
@@ -557,6 +561,11 @@ export function VisualEditorProvider({
   const publishAll = useCallback(async () => {
     setIsPublishing(true);
     try {
+      // Commit any currently focused inline text edit before publishing
+      if (activeTextRef.current) {
+        await commitActiveTextEdit(activeTextRef.current);
+      }
+
       const res = await fetch("/api/visual-editor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -586,7 +595,7 @@ export function VisualEditorProvider({
     } finally {
       setIsPublishing(false);
     }
-  }, [currentPagePath, refreshOverrides, showToast]);
+  }, [currentPagePath, refreshOverrides, showToast, commitActiveTextEdit]);
 
   const discardAll = useCallback(async () => {
     setIsSaving(true);
