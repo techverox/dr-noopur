@@ -316,7 +316,7 @@ export function VisualEditorProvider({
         setIsSaving(false);
       }
     },
-    [showToast]
+    [showToast, currentPagePath]
   );
 
   const resetElement = useCallback(
@@ -335,6 +335,10 @@ export function VisualEditorProvider({
                 !(item.pagePath === scopePath && item.elementKey === elementKey)
             )
           );
+          try {
+            localStorage.removeItem(`ve_published_v1:${currentPagePath}`);
+            localStorage.setItem("drn_visual_editor_sync_ts", String(Date.now()));
+          } catch {}
           showToast("Restored original");
           window.location.reload();
         }
@@ -342,7 +346,7 @@ export function VisualEditorProvider({
         setIsSaving(false);
       }
     },
-    [showToast]
+    [showToast, currentPagePath]
   );
 
   const commitActiveTextEdit = useCallback(
