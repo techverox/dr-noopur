@@ -117,9 +117,10 @@ export function findElementByKey(
   const explicitMatch = document.querySelector(`[data-edit-key="${CSS.escape(elementKey)}"]`);
   if (explicitMatch) return explicitMatch;
 
-  // 2. Structural path lookup
+  // 2. Structural path lookup (must start at [data-ve-root="true"] to match getElementKey)
   const segments = elementKey.split(">");
-  let root: Element | null = document.body;
+  const veRoot = document.querySelector('[data-ve-root="true"]');
+  let root: Element | null = veRoot || document.body;
 
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
@@ -141,7 +142,7 @@ export function findElementByKey(
     root = children[targetIdx] || null;
   }
 
-  if (!root || root === document.body) return null;
+  if (!root || root === document.body || root === veRoot) return null;
 
   // Verify scope matches when global
   if (scopePath === "*" && !root.closest("header") && !root.closest("footer")) {
