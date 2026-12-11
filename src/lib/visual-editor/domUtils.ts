@@ -323,11 +323,16 @@ export function applySingleOverrideToElement(
     if (imgCfg.objectPosition) {
       el.style.objectPosition = imgCfg.objectPosition;
     }
+    const snap = originalsMap.get(el);
     if (imgCfg.width) {
       el.style.width = imgCfg.width;
+    } else {
+      el.style.width = snap?.width || "";
     }
     if (imgCfg.height) {
       el.style.height = imgCfg.height;
+    } else {
+      el.style.height = snap?.height || "";
     }
     if (imgCfg.scale !== undefined && imgCfg.scale !== 1) {
       el.style.transform = `scale(${imgCfg.scale})`;

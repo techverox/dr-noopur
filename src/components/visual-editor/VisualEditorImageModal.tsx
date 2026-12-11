@@ -292,10 +292,12 @@ export default function VisualEditorImageModal({
                   style={{
                     objectFit,
                     objectPosition,
+                    width: width || "100%",
+                    height: height || "100%",
                     transform: scale !== 1 ? `scale(${scale})` : undefined,
                     transformOrigin: objectPosition,
                   }}
-                  className="w-full h-full pointer-events-none"
+                  className="pointer-events-none"
                 />
               ) : (
                 <span className="text-xs text-slate-400">Drop or upload an image</span>
@@ -365,6 +367,25 @@ export default function VisualEditorImageModal({
               </div>
             )}
           </div>
+
+          {/* Warning banner if custom width/height is shrinking the image */}
+          {(width || height) && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
+              <span>
+                Custom size active ({width || "Auto"} × {height || "Auto"}) — isse image container se chhoti ho sakti hai.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setWidth("");
+                  setHeight("");
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shrink-0"
+              >
+                Fit Full Box (Auto)
+              </button>
+            </div>
+          )}
 
           {/* Primary Actions: Upload + Hide/Show */}
           <div className="flex items-center gap-2">
