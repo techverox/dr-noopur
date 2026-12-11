@@ -10,6 +10,8 @@ export interface OriginalElementSnapshot {
   objectPosition?: string;
   width?: string;
   height?: string;
+  transform?: string;
+  transformOrigin?: string;
   display?: string;
   color?: string;
   backgroundColor?: string;
@@ -199,12 +201,20 @@ export function findEditableImageTarget(rawTarget: EventTarget | null): HTMLImag
     return rawTarget as HTMLImageElement;
   }
 
-  // Sometimes an overlay div sits over an <img> inside a relative container
+  // Check if hovering over the direct container of an <img> (including when the <img> is hidden)
+  const directImg = rawTarget.querySelector(":scope > img");
+  if (directImg instanceof HTMLImageElement) {
+    const rect = rawTarget.getBoundingClientRect();
+    if (rect.width > 24 && rect.height > 24 && !rawTarget.querySelector("h1,h2,h3,section,article")) {
+      return directImg;
+    }
+  }
+
+  // Check if hovering over a sibling overlay inside an image container
   const parent = rawTarget.parentElement;
   if (parent) {
     const rect = parent.getBoundingClientRect();
-    // Only match reasonably sized image containers
-    if (rect.width > 24 && rect.height > 24) {
+    if (rect.width > 24 && rect.height > 24 && !parent.querySelector("h1,h2,h3,section,article")) {
       const img = parent.querySelector(":scope > img");
       if (img instanceof HTMLImageElement) {
         return img;
@@ -241,6 +251,8 @@ export function captureOriginalSnapshot(
     snap.objectPosition = el.style.objectPosition;
     snap.width = el.style.width;
     snap.height = el.style.height;
+    snap.transform = el.style.transform;
+    snap.transformOrigin = el.style.transformOrigin;
   }
 
   originalsMap.set(el, snap);
@@ -265,6 +277,8 @@ export function restoreElementFromSnapshot(
     el.style.objectPosition = snap.objectPosition || "";
     el.style.width = snap.width || "";
     el.style.height = snap.height || "";
+    el.style.transform = snap.transform || "";
+    el.style.transformOrigin = snap.transformOrigin || "";
     el.style.display = snap.display || "";
   } else {
     if (snap.text !== undefined) el.innerText = snap.text;
@@ -314,6 +328,13 @@ export function applySingleOverrideToElement(
     }
     if (imgCfg.height) {
       el.style.height = imgCfg.height;
+    }
+    if (imgCfg.scale !== undefined && imgCfg.scale !== 1) {
+      el.style.transform = `scale(${imgCfg.scale})`;
+      el.style.transformOrigin = imgCfg.objectPosition || "center";
+    } else {
+      el.style.transform = "";
+      el.style.transformOrigin = "";
     }
   } else {
     if (override.text !== undefined && document.activeElement !== el) {

@@ -5,6 +5,9 @@ import { getAdminFirestore, getFirebaseAdminApp, getAdminStorage, FieldValue } f
 import { COLLECTIONS } from "@/config/firebase";
 import { MediaItem, MediaUsageCheckResult, MediaUsageReference } from "@/types";
 import { saveMediaBlobToFirestore, deleteMediaBlobFromFirestore } from "./mediaBlobService";
+
+let cachedBucketStatus: "unknown" | "available" | "unavailable" = "unknown";
+let cachedBucketName: string | null = null;
 import { getAllCmsBlogPostsAdmin, getAllCmsServicesAdmin, getAllCmsPortfolioAdmin, getAllCmsTeamMembersAdmin, getAllCmsTestimonialsAdmin, getCmsSiteSettings } from "./cmsService";
 
 // ==========================================
@@ -1114,25 +1117,41 @@ export async function uploadMediaFile({
   let storagePath = `media/${safeFileName}`;
   let publicUrl = relativeUploadPath;
 
-  // 6. Try Firebase Storage if bucket is configured
+  // 6. Try Firebase Storage if bucket is configured and exists
   let storedInCloud = false;
+  const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
   const adminApp = getFirebaseAdminApp();
-  if (adminApp && process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET) {
-    try {
-      const storage = getAdminStorage();
-      if (!storage) throw new Error("Firebase Storage unavailable");
-      const bucket = storage.bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
-      const file = bucket.file(`media/${safeFileName}`);
-      await file.save(finalBuffer, {
-        metadata: { contentType: normalizedMime },
-        public: true,
-      });
-      // Signed or public URL
-      publicUrl = `https://storage.googleapis.com/${bucket.name}/media/${safeFileName}`;
-      storagePath = `gs://${bucket.name}/media/${safeFileName}`;
-      storedInCloud = true;
-    } catch (cloudError) {
-      console.warn("[uploadMediaFile] Firebase Storage write failed, falling back to local disk:", cloudError);
+  if (adminApp && bucketName) {
+    if (cachedBucketName !== bucketName) {
+      cachedBucketName = bucketName;
+      cachedBucketStatus = "unknown";
+    }
+
+    if (cachedBucketStatus !== "unavailable") {
+      try {
+        const storage = getAdminStorage();
+        if (!storage) throw new Error("Firebase Storage unavailable");
+        const bucket = storage.bucket(bucketName);
+
+        if (cachedBucketStatus === "unknown") {
+          const [exists] = await bucket.exists();
+          cachedBucketStatus = exists ? "available" : "unavailable";
+        }
+
+        if (cachedBucketStatus === "available") {
+          const file = bucket.file(`media/${safeFileName}`);
+          await file.save(finalBuffer, {
+            metadata: { contentType: normalizedMime },
+            public: true,
+          });
+          publicUrl = `https://storage.googleapis.com/${bucket.name}/media/${safeFileName}`;
+          storagePath = `gs://${bucket.name}/media/${safeFileName}`;
+          storedInCloud = true;
+        }
+      } catch (cloudError) {
+        cachedBucketStatus = "unavailable";
+        console.warn("[uploadMediaFile] Firebase Storage write failed, falling back:", cloudError);
+      }
     }
   }
 

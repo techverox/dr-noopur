@@ -28,6 +28,7 @@ const imageConfigSchema = z.object({
   objectPosition: z.string().optional(),
   width: z.string().optional(),
   height: z.string().optional(),
+  scale: z.number().min(0.5).max(3).optional(),
   hidden: z.boolean().optional(),
 });
 

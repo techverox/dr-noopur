@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { MediaItem, MediaUsageReference } from "@/types";
 import { MediaCard, MediaDetailsModal } from "@/components/admin";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { compressImageFile } from "@/lib/utils/compressImage";
 import {
   Image as ImageIcon,
   Upload,
@@ -169,8 +170,12 @@ export default function AdminMediaLibraryPage() {
     if (!uploadFile) return;
 
     setIsUploading(true);
+    const optimizedFile = await compressImageFile(uploadFile, {
+      maxDimension: 1920,
+      quality: 0.86,
+    });
     const formData = new FormData();
-    formData.append("file", uploadFile);
+    formData.append("file", optimizedFile);
     formData.append("altText", uploadAltText);
     formData.append("title", uploadTitle || uploadFile.name.replace(/\.[^/.]+$/, ""));
 

@@ -108,6 +108,7 @@ interface ActiveImageState {
   elementKey: string;
   scopePath: string;
   initialConfig: VisualImageConfig;
+  containerSize?: { width: number; height: number };
 }
 
 export function VisualEditorProvider({
@@ -399,7 +400,14 @@ export function VisualEditorProvider({
       return;
     }
 
-    const handleMouseMove = (e: MouseEvent) => {
+    let rafId: number | null = null;
+    let lastMouseEvent: MouseEvent | null = null;
+
+    const processMouseMove = () => {
+      rafId = null;
+      const e = lastMouseEvent;
+      if (!e) return;
+
       if (activeImage) {
         setHoverTarget(null);
         return;
@@ -414,10 +422,17 @@ export function VisualEditorProvider({
 
       const imgTarget = findEditableImageTarget(e.target);
       if (imgTarget) {
+        const isHidden = imgTarget.style.display === "none";
+        const imgRect = imgTarget.getBoundingClientRect();
+        const rect =
+          isHidden || imgRect.width < 4 || imgRect.height < 4
+            ? imgTarget.parentElement?.getBoundingClientRect() || imgRect
+            : imgRect;
+
         setHoverTarget({
-          rect: imgTarget.getBoundingClientRect(),
+          rect,
           kind: "image",
-          label: "Edit Image",
+          label: isHidden ? "Edit Hidden Image" : "Edit Image",
         });
         return;
       }
@@ -433,6 +448,13 @@ export function VisualEditorProvider({
       }
 
       setHoverTarget(null);
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      lastMouseEvent = e;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(processMouseMove);
+      }
     };
 
     const handleClick = (e: MouseEvent) => {
@@ -454,11 +476,20 @@ export function VisualEditorProvider({
         captureOriginalSnapshot(imgTarget, originalsRef.current);
         const scopePath = getElementScopePath(imgTarget, currentPagePath);
         const elementKey = getElementKey(imgTarget);
+        const containerEl = imgTarget.parentElement || imgTarget;
+        const cRect = containerEl.getBoundingClientRect();
+        const scaleMatch = imgTarget.style.transform.match(/scale\(([\d.]+)\)/);
+        const parsedScale = scaleMatch ? parseFloat(scaleMatch[1]) : 1;
+
         setHoverTarget(null);
         setActiveImage({
           el: imgTarget,
           elementKey,
           scopePath,
+          containerSize: {
+            width: Math.max(100, Math.round(cRect.width)),
+            height: Math.max(80, Math.round(cRect.height)),
+          },
           initialConfig: {
             src: imgTarget.getAttribute("src") || "",
             alt: imgTarget.getAttribute("alt") || "",
@@ -468,6 +499,7 @@ export function VisualEditorProvider({
             objectPosition: imgTarget.style.objectPosition || "center",
             width: imgTarget.style.width || "",
             height: imgTarget.style.height || "",
+            scale: Number.isFinite(parsedScale) ? parsedScale : 1,
             hidden: imgTarget.style.display === "none",
           },
         });
@@ -555,6 +587,7 @@ export function VisualEditorProvider({
     window.addEventListener("scroll", handleScroll, true);
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       document.removeEventListener("mousemove", handleMouseMove, true);
       document.removeEventListener("click", handleClick, true);
       document.removeEventListener("keydown", handleKeyDown, true);
@@ -808,6 +841,7 @@ export function VisualEditorProvider({
           initialConfig={activeImage.initialConfig}
           pagePath={activeImage.scopePath}
           elementKey={activeImage.elementKey}
+          containerSize={activeImage.containerSize}
           onClose={() => setActiveImage(null)}
           onSaveDraft={async (cfg) => {
             const saved = await saveDraft({

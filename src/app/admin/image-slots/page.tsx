@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ImageSlotItem, ImageSlotPage, ImageSlotAlignment } from "@/types/imageSlots";
 import { MediaItem } from "@/types";
+import { compressImageFile } from "@/lib/utils/compressImage";
 import {
   Search,
   Upload,
@@ -311,9 +312,13 @@ export default function AdminImageSlotsPage() {
 
     try {
       if (editMode === "upload" && uploadFile) {
+        const optimizedFile = await compressImageFile(uploadFile, {
+          maxDimension: 1920,
+          quality: 0.86,
+        });
         // Direct file upload via FormData
         const formData = new FormData();
-        formData.append("file", uploadFile);
+        formData.append("file", optimizedFile);
         formData.append("slotNumber", String(activeSlot.slotNumber));
         formData.append("altText", customAlt || activeSlot.altText);
         formData.append("alignment", JSON.stringify(alignment));

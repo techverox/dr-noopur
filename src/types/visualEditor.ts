@@ -14,6 +14,7 @@ export interface VisualImageConfig {
   objectPosition?: string;
   width?: string;
   height?: string;
+  scale?: number;
   hidden?: boolean;
 }
 
