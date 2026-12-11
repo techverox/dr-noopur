@@ -1,4 +1,4 @@
-import { ResolvedVisualOverride } from "@/types/visualEditor";
+import { ResolvedVisualOverride, SectionLayoutConfig } from "@/types/visualEditor";
 
 export interface OriginalElementSnapshot {
   text?: string;
@@ -348,8 +348,18 @@ export function applySingleOverrideToElement(
     if (override.text !== undefined && document.activeElement !== el) {
       el.innerText = override.text;
     }
-    if (override.href !== undefined && el.tagName === "A") {
-      el.setAttribute("href", override.href);
+    if (override.href !== undefined) {
+      const anchor = el.tagName === "A" ? el : el.closest("a");
+      if (anchor) {
+        if (override.href) {
+          anchor.setAttribute("href", override.href);
+        }
+      } else if (override.href) {
+        el.setAttribute("data-ve-href", override.href);
+        el.style.cursor = "pointer";
+      } else {
+        el.removeAttribute("data-ve-href");
+      }
     }
   }
 
@@ -364,11 +374,161 @@ export function applySingleOverrideToElement(
   el.setAttribute("data-ve-overridden", override.hasDraftChanges ? "draft" : "published");
 }
 
+export function findEditableSectionTarget(rawTarget: EventTarget | null): HTMLElement | null {
+  if (!(rawTarget instanceof Element)) return null;
+  if (isInsideEditorUi(rawTarget)) return null;
+
+  const section = rawTarget.closest("main section, [data-ve-root] section");
+  if (!(section instanceof HTMLElement)) return null;
+  if (section.closest("header") || section.closest("footer")) return null;
+  return section;
+}
+
+export function getSectionKey(sectionEl: HTMLElement): string {
+  const insertedId = sectionEl.getAttribute("data-ve-inserted-id");
+  if (insertedId) return `inserted:${insertedId}`;
+
+  const id = sectionEl.getAttribute("id");
+  if (id && !id.startsWith(":r") && !id.startsWith("radix-")) {
+    return `section#${id}`;
+  }
+  return getElementKey(sectionEl);
+}
+
+export function getSectionLabel(sectionEl: HTMLElement): string {
+  const heading = sectionEl.querySelector("h1, h2, h3");
+  const text = (heading?.textContent || "").trim().replace(/\s+/g, " ");
+  if (text) return text.length > 36 ? `${text.slice(0, 36)}…` : text;
+  const id = sectionEl.getAttribute("id");
+  if (id) return id;
+  return "Page Section";
+}
+
+export function cleanSectionHtmlForClipboard(sectionEl: HTMLElement): string {
+  const clone = sectionEl.cloneNode(true) as HTMLElement;
+  clone.removeAttribute("data-ve-inserted-id");
+  clone.removeAttribute("data-ve-section-removed");
+  clone.removeAttribute("data-ve-overridden");
+  clone.style.outline = "";
+  clone.style.outlineOffset = "";
+  clone.style.display = "";
+  clone.querySelectorAll("[contenteditable]").forEach((el) => {
+    el.removeAttribute("contenteditable");
+  });
+  clone.querySelectorAll("[data-ve-ui]").forEach((el) => el.remove());
+  return clone.outerHTML;
+}
+
+export function findSectionByKey(sectionKey: string): HTMLElement | null {
+  if (!sectionKey) return null;
+  if (sectionKey.startsWith("inserted:")) {
+    const id = sectionKey.slice("inserted:".length);
+    const el = document.querySelector(`[data-ve-inserted-id="${CSS.escape(id)}"]`);
+    return el instanceof HTMLElement ? el : null;
+  }
+  if (sectionKey.startsWith("section#")) {
+    const id = sectionKey.slice("section#".length);
+    const el = document.getElementById(id);
+    return el instanceof HTMLElement ? el : null;
+  }
+  const el = findElementByKey(sectionKey, "");
+  return el instanceof HTMLElement ? el : null;
+}
+
+export function applySectionLayoutToDom(layout: SectionLayoutConfig): void {
+  const mainContainer =
+    document.querySelector('[data-ve-root="true"] main') ||
+    document.querySelector("main") ||
+    document.querySelector('[data-ve-root="true"]');
+  if (!(mainContainer instanceof HTMLElement)) return;
+
+  // 1. Insert any copied/moved sections idempotently
+  if (Array.isArray(layout.inserted)) {
+    for (const item of layout.inserted) {
+      if (document.querySelector(`[data-ve-inserted-id="${CSS.escape(item.id)}"]`)) {
+        continue;
+      }
+      const anchor = findSectionByKey(item.anchorKey);
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = item.html.trim();
+      const newSection = wrapper.firstElementChild;
+      if (!(newSection instanceof HTMLElement)) continue;
+
+      newSection.setAttribute("data-ve-inserted-id", item.id);
+      if (anchor && anchor.parentElement) {
+        if (item.position === "before") {
+          anchor.parentElement.insertBefore(newSection, anchor);
+        } else {
+          anchor.parentElement.insertBefore(newSection, anchor.nextSibling);
+        }
+      } else {
+        mainContainer.appendChild(newSection);
+      }
+    }
+  }
+
+  // 2. Apply removed state
+  const removedSet = new Set(layout.removed || []);
+  const allSections = Array.from(mainContainer.querySelectorAll(":scope > section")) as HTMLElement[];
+  for (const sec of allSections) {
+    const key = getSectionKey(sec);
+    if (removedSet.has(key)) {
+      sec.style.display = "none";
+      sec.setAttribute("data-ve-section-removed", "true");
+    } else if (sec.getAttribute("data-ve-section-removed") === "true") {
+      sec.style.display = "";
+      sec.removeAttribute("data-ve-section-removed");
+    }
+  }
+
+  // 3. Reorder direct child sections if order is specified
+  if (Array.isArray(layout.order) && layout.order.length > 0) {
+    const byKey = new Map<string, HTMLElement>();
+    for (const sec of allSections) {
+      byKey.set(getSectionKey(sec), sec);
+    }
+
+    // Build target sequence: ordered keys first, then any remaining sections
+    const orderedElements: HTMLElement[] = [];
+    const seen = new Set<HTMLElement>();
+    for (const key of layout.order) {
+      const el = byKey.get(key);
+      if (el && !seen.has(el)) {
+        orderedElements.push(el);
+        seen.add(el);
+      }
+    }
+    for (const sec of allSections) {
+      if (!seen.has(sec)) {
+        orderedElements.push(sec);
+        seen.add(sec);
+      }
+    }
+
+    // Only mutate DOM if order actually differs
+    const currentOrder = Array.from(mainContainer.querySelectorAll(":scope > section"));
+    const needsReorder = orderedElements.some((el, idx) => currentOrder[idx] !== el);
+    if (needsReorder) {
+      for (const el of orderedElements) {
+        mainContainer.appendChild(el);
+      }
+    }
+  }
+}
+
 export function applyVisualOverridesToDom(
   overrides: ResolvedVisualOverride[],
   originalsMap: WeakMap<Element, OriginalElementSnapshot>
 ): void {
+  // Apply section layouts first so inserted/reordered sections exist before element overrides
   for (const override of overrides) {
+    if (override.type === "section_layout" && override.sectionLayout) {
+      applySectionLayoutToDom(override.sectionLayout);
+    }
+  }
+
+  for (const override of overrides) {
+    if (override.type === "section_layout") continue;
     const el = findElementByKey(override.elementKey, override.pagePath);
     if (el instanceof HTMLElement) {
       applySingleOverrideToElement(el, override, originalsMap);

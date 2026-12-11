@@ -40,14 +40,29 @@ const styleConfigSchema = z.object({
   textAlign: z.enum(["left", "center", "right", "justify"]).optional(),
 });
 
+const insertedSectionSchema = z.object({
+  id: z.string().min(1),
+  anchorKey: z.string().min(1),
+  position: z.enum(["before", "after"]),
+  html: z.string().min(1).max(300_000),
+  label: z.string().optional(),
+});
+
+const sectionLayoutSchema = z.object({
+  order: z.array(z.string()).optional(),
+  removed: z.array(z.string()).optional(),
+  inserted: z.array(insertedSectionSchema).optional(),
+});
+
 const draftItemSchema = z.object({
   pagePath: z.string().min(1),
   elementKey: z.string().min(1),
-  type: z.enum(["text", "image", "link", "style"]),
+  type: z.enum(["text", "image", "link", "style", "section_layout"]),
   text: z.string().optional(),
   href: z.string().optional(),
   image: imageConfigSchema.optional(),
   style: styleConfigSchema.optional(),
+  sectionLayout: sectionLayoutSchema.optional(),
 });
 
 const postActionSchema = z.discriminatedUnion("action", [

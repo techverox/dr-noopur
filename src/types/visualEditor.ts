@@ -3,7 +3,21 @@
  * Supports safe Draft -> Publish workflow across all public website routes.
  */
 
-export type VisualOverrideType = "text" | "image" | "link" | "style";
+export type VisualOverrideType = "text" | "image" | "link" | "style" | "section_layout";
+
+export interface InsertedSectionItem {
+  id: string;
+  anchorKey: string;
+  position: "before" | "after";
+  html: string;
+  label?: string;
+}
+
+export interface SectionLayoutConfig {
+  order?: string[];
+  removed?: string[];
+  inserted?: InsertedSectionItem[];
+}
 
 export type VisualEditorMode = "published" | "draft";
 
@@ -37,12 +51,14 @@ export interface VisualOverrideItem {
   draftHref?: string;
   draftImage?: VisualImageConfig;
   draftStyle?: VisualStyleConfig;
+  draftSectionLayout?: SectionLayoutConfig;
 
   // Published values (live for all visitors)
   publishedText?: string;
   publishedHref?: string;
   publishedImage?: VisualImageConfig;
   publishedStyle?: VisualStyleConfig;
+  publishedSectionLayout?: SectionLayoutConfig;
 
   hasDraftChanges: boolean;
   isPublished: boolean;
@@ -63,6 +79,7 @@ export interface ResolvedVisualOverride {
   href?: string;
   image?: VisualImageConfig;
   style?: VisualStyleConfig;
+  sectionLayout?: SectionLayoutConfig;
   hasDraftChanges: boolean;
   isPublished: boolean;
   updatedAt: string;
@@ -77,5 +94,6 @@ export interface UpsertVisualDraftInput {
   href?: string;
   image?: VisualImageConfig;
   style?: VisualStyleConfig;
+  sectionLayout?: SectionLayoutConfig;
   updatedBy?: string;
 }

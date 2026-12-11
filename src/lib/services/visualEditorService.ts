@@ -92,6 +92,7 @@ function projectOverride(
       href: item.publishedHref,
       image: item.publishedImage,
       style: item.publishedStyle,
+      sectionLayout: item.publishedSectionLayout,
       hasDraftChanges: item.hasDraftChanges,
       isPublished: true,
       updatedAt: item.updatedAt,
@@ -109,6 +110,10 @@ function projectOverride(
     href: item.draftHref !== undefined ? item.draftHref : item.publishedHref,
     image: item.draftImage !== undefined ? item.draftImage : item.publishedImage,
     style: item.draftStyle !== undefined ? item.draftStyle : item.publishedStyle,
+    sectionLayout:
+      item.draftSectionLayout !== undefined
+        ? item.draftSectionLayout
+        : item.publishedSectionLayout,
     hasDraftChanges: item.hasDraftChanges,
     isPublished: item.isPublished,
     updatedAt: item.updatedAt,
@@ -219,10 +224,13 @@ export async function upsertVisualDraft(
     draftHref: input.href !== undefined ? input.href : existing?.draftHref,
     draftImage: input.image !== undefined ? input.image : existing?.draftImage,
     draftStyle: input.style !== undefined ? input.style : existing?.draftStyle,
+    draftSectionLayout:
+      input.sectionLayout !== undefined ? input.sectionLayout : existing?.draftSectionLayout,
     publishedText: existing?.publishedText,
     publishedHref: existing?.publishedHref,
     publishedImage: existing?.publishedImage,
     publishedStyle: existing?.publishedStyle,
+    publishedSectionLayout: existing?.publishedSectionLayout,
     hasDraftChanges: true,
     isPublished: existing?.isPublished ?? false,
     updatedAt: now,
@@ -297,6 +305,10 @@ export async function publishVisualChanges(
       publishedHref: item.draftHref !== undefined ? item.draftHref : item.publishedHref,
       publishedImage: item.draftImage !== undefined ? item.draftImage : item.publishedImage,
       publishedStyle: item.draftStyle !== undefined ? item.draftStyle : item.publishedStyle,
+      publishedSectionLayout:
+        item.draftSectionLayout !== undefined
+          ? item.draftSectionLayout
+          : item.publishedSectionLayout,
       hasDraftChanges: false,
       isPublished: true,
       publishedAt: now,

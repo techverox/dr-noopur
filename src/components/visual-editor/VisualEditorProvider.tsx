@@ -8,21 +8,27 @@ import React, {
   useRef,
   useCallback,
 } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   ResolvedVisualOverride,
+  SectionLayoutConfig,
   UpsertVisualDraftInput,
   VisualImageConfig,
   VisualStyleConfig,
 } from "@/types/visualEditor";
 import {
+  applySectionLayoutToDom,
   applySingleOverrideToElement,
   applyVisualOverridesToDom,
   captureOriginalSnapshot,
+  cleanSectionHtmlForClipboard,
   findEditableImageTarget,
+  findEditableSectionTarget,
   findEditableTextTarget,
   getElementKey,
   getElementScopePath,
+  getSectionKey,
+  getSectionLabel,
   isInsideEditorUi,
   OriginalElementSnapshot,
   restoreElementFromSnapshot,
@@ -39,6 +45,13 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  ArrowUp,
+  ArrowDown,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  Trash2,
+  Layers,
 } from "lucide-react";
 
 interface VisualEditorContextValue {
@@ -97,11 +110,29 @@ interface ActiveTextState {
   scopePath: string;
   initialText: string;
   isLink: boolean;
+  initialHref: string;
   href: string;
   initialStyle: VisualStyleConfig;
   style: VisualStyleConfig;
   rect: DOMRect;
 }
+
+interface HoveredSectionState {
+  el: HTMLElement;
+  rect: DOMRect;
+  key: string;
+  label: string;
+}
+
+interface SectionClipboard {
+  sourcePagePath: string;
+  sectionKey: string;
+  html: string;
+  label: string;
+  mode: "copy" | "cut";
+}
+
+const SECTION_CLIPBOARD_KEY = "ve_section_clipboard_v1";
 
 interface ActiveImageState {
   el: HTMLImageElement;
@@ -117,6 +148,7 @@ export function VisualEditorProvider({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() || "/";
+  const router = useRouter();
   const isAdminOrApi =
     pathname.startsWith("/admin") || pathname.startsWith("/api");
   const isEditMode =
@@ -132,6 +164,16 @@ export function VisualEditorProvider({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [hoverTarget, setHoverTarget] = useState<HoverTargetState | null>(null);
+  const [hoveredSection, setHoveredSection] = useState<HoveredSectionState | null>(null);
+  const [sectionClipboard, setSectionClipboard] = useState<SectionClipboard | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = localStorage.getItem(SECTION_CLIPBOARD_KEY);
+      return raw ? (JSON.parse(raw) as SectionClipboard) : null;
+    } catch {
+      return null;
+    }
+  });
   const [activeText, setActiveText] = useState<ActiveTextState | null>(null);
   const [activeImage, setActiveImage] = useState<ActiveImageState | null>(null);
 
@@ -350,6 +392,28 @@ export function VisualEditorProvider({
     [showToast, currentPagePath]
   );
 
+  // Live-site click handler for custom data-ve-href links added via Visual Editor
+  useEffect(() => {
+    if (isEditMode || isAdminOrApi) return;
+
+    const handleLiveCustomLink = (e: MouseEvent) => {
+      const target = (e.target as Element | null)?.closest("[data-ve-href]");
+      if (!target) return;
+      const href = target.getAttribute("data-ve-href");
+      if (!href) return;
+
+      e.preventDefault();
+      if (href.startsWith("http://") || href.startsWith("https://") || href.startsWith("mailto:") || href.startsWith("tel:")) {
+        window.open(href, "_blank", "noopener,noreferrer");
+      } else {
+        router.push(href);
+      }
+    };
+
+    document.addEventListener("click", handleLiveCustomLink);
+    return () => document.removeEventListener("click", handleLiveCustomLink);
+  }, [isEditMode, isAdminOrApi, router]);
+
   const commitActiveTextEdit = useCallback(
     async (targetState: ActiveTextState) => {
       const {
@@ -358,6 +422,7 @@ export function VisualEditorProvider({
         scopePath,
         initialText,
         isLink,
+        initialHref,
         href,
         initialStyle,
         style,
@@ -367,19 +432,20 @@ export function VisualEditorProvider({
       el.style.outlineOffset = "";
 
       const newText = (el.innerText || "").trim();
-      const newHref = isLink ? el.getAttribute("href") || href : undefined;
+      const trimmedHref = href.trim();
+      const hrefChanged = trimmedHref !== initialHref.trim();
       const styleChanged =
         style.color !== initialStyle.color ||
         style.fontWeight !== initialStyle.fontWeight ||
         style.textAlign !== initialStyle.textAlign;
 
-      if (newText !== initialText || (isLink && newHref !== href) || styleChanged) {
+      if (newText !== initialText || hrefChanged || styleChanged) {
         const saved = await saveDraft({
           pagePath: scopePath,
           elementKey,
-          type: isLink ? "link" : "text",
+          type: isLink || hrefChanged ? "link" : "text",
           text: newText,
-          href: isLink ? newHref : undefined,
+          href: hrefChanged || isLink ? trimmedHref : undefined,
           style: styleChanged ? style : undefined,
         });
         if (saved) {
@@ -389,6 +455,169 @@ export function VisualEditorProvider({
       setActiveText(null);
     },
     [saveDraft]
+  );
+
+  const getCurrentSectionLayout = useCallback((): SectionLayoutConfig => {
+    const existing = overrides.find(
+      (o) => o.type === "section_layout" && o.elementKey === "__page_sections__"
+    );
+    return existing?.sectionLayout ? { ...existing.sectionLayout } : {};
+  }, [overrides]);
+
+  const saveSectionLayoutDraft = useCallback(
+    async (nextLayout: SectionLayoutConfig, message: string) => {
+      applySectionLayoutToDom(nextLayout);
+      await saveDraft({
+        pagePath: currentPagePath,
+        elementKey: "__page_sections__",
+        type: "section_layout",
+        sectionLayout: nextLayout,
+      });
+      setHoveredSection(null);
+      showToast(message);
+    },
+    [currentPagePath, saveDraft, showToast]
+  );
+
+  const handleMoveSection = useCallback(
+    async (sectionEl: HTMLElement, direction: "up" | "down") => {
+      const parent = sectionEl.parentElement;
+      if (!parent) return;
+      const visibleSections = (Array.from(parent.querySelectorAll(":scope > section")) as HTMLElement[]).filter(
+        (s) => s.style.display !== "none"
+      );
+      const idx = visibleSections.indexOf(sectionEl);
+      if (idx === -1) return;
+      const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= visibleSections.length) {
+        showToast(direction === "up" ? "Already at top" : "Already at bottom");
+        return;
+      }
+
+      const allKeys = (Array.from(parent.querySelectorAll(":scope > section")) as HTMLElement[]).map(
+        (s) => getSectionKey(s)
+      );
+      const keyA = getSectionKey(visibleSections[idx]);
+      const keyB = getSectionKey(visibleSections[swapIdx]);
+      const posA = allKeys.indexOf(keyA);
+      const posB = allKeys.indexOf(keyB);
+      if (posA === -1 || posB === -1) return;
+
+      [allKeys[posA], allKeys[posB]] = [allKeys[posB], allKeys[posA]];
+      const prev = getCurrentSectionLayout();
+      await saveSectionLayoutDraft(
+        { ...prev, order: allKeys },
+        direction === "up" ? "Section moved up (Draft)" : "Section moved down (Draft)"
+      );
+    },
+    [getCurrentSectionLayout, saveSectionLayoutDraft, showToast]
+  );
+
+  const handleCopyOrCutSection = useCallback(
+    (sectionEl: HTMLElement, mode: "copy" | "cut") => {
+      const clip: SectionClipboard = {
+        sourcePagePath: currentPagePath,
+        sectionKey: getSectionKey(sectionEl),
+        html: cleanSectionHtmlForClipboard(sectionEl),
+        label: getSectionLabel(sectionEl),
+        mode,
+      };
+      setSectionClipboard(clip);
+      try {
+        localStorage.setItem(SECTION_CLIPBOARD_KEY, JSON.stringify(clip));
+      } catch {}
+      showToast(
+        mode === "cut"
+          ? `Cut "${clip.label}" — navigate anywhere & click Paste`
+          : `Copied "${clip.label}" — navigate anywhere & click Paste`
+      );
+    },
+    [currentPagePath, showToast]
+  );
+
+  const handleRemoveSection = useCallback(
+    async (sectionEl: HTMLElement) => {
+      const key = getSectionKey(sectionEl);
+      const prev = getCurrentSectionLayout();
+      const removed = Array.from(new Set([...(prev.removed || []), key]));
+      const inserted = (prev.inserted || []).filter((item) => `inserted:${item.id}` !== key);
+      await saveSectionLayoutDraft(
+        { ...prev, removed, inserted },
+        "Section removed (Draft)"
+      );
+    },
+    [getCurrentSectionLayout, saveSectionLayoutDraft]
+  );
+
+  const handlePasteSection = useCallback(
+    async (anchorSectionEl: HTMLElement, position: "before" | "after") => {
+      if (!sectionClipboard) return;
+      const anchorKey = getSectionKey(anchorSectionEl);
+      const newId = `sec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const prev = getCurrentSectionLayout();
+      const inserted = [
+        ...(prev.inserted || []),
+        {
+          id: newId,
+          anchorKey,
+          position,
+          html: sectionClipboard.html,
+          label: sectionClipboard.label,
+        },
+      ];
+
+      let removed = prev.removed || [];
+      // If cutting within the same page, hide the original section
+      if (sectionClipboard.mode === "cut" && sectionClipboard.sourcePagePath === currentPagePath) {
+        removed = Array.from(new Set([...removed, sectionClipboard.sectionKey]));
+      }
+
+      await saveSectionLayoutDraft(
+        { ...prev, inserted, removed },
+        `Pasted "${sectionClipboard.label}" ${position} section (Draft)`
+      );
+
+      // If cutting from ANOTHER page, also mark the source section removed on that source page
+      if (sectionClipboard.mode === "cut" && sectionClipboard.sourcePagePath !== currentPagePath) {
+        try {
+          const res = await fetch(
+            `/api/visual-editor?page=${encodeURIComponent(sectionClipboard.sourcePagePath)}&mode=draft`
+          );
+          const data = await res.json();
+          const sourceLayoutObj = Array.isArray(data.overrides)
+            ? data.overrides.find((o: ResolvedVisualOverride) => o.elementKey === "__page_sections__")?.sectionLayout || {}
+            : {};
+          const sourceRemoved = Array.from(
+            new Set([...(sourceLayoutObj.removed || []), sectionClipboard.sectionKey])
+          );
+          await fetch("/api/visual-editor", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "batch-draft",
+              items: [
+                {
+                  pagePath: sectionClipboard.sourcePagePath,
+                  elementKey: "__page_sections__",
+                  type: "section_layout",
+                  sectionLayout: { ...sourceLayoutObj, removed: sourceRemoved },
+                },
+              ],
+            }),
+          });
+        } catch (err) {
+          console.warn("[VisualEditor] Cross-page cut cleanup failed:", err);
+        }
+      }
+
+      if (sectionClipboard.mode === "cut") {
+        setSectionClipboard(null);
+        try {
+          localStorage.removeItem(SECTION_CLIPBOARD_KEY);
+        } catch {}
+      }
+    },
+    [sectionClipboard, getCurrentSectionLayout, currentPagePath, saveSectionLayoutDraft]
   );
 
   // Interactive hover & click handlers — active ONLY in Edit Mode
@@ -410,11 +639,25 @@ export function VisualEditorProvider({
 
       if (activeImage) {
         setHoverTarget(null);
+        setHoveredSection(null);
         return;
       }
       if (isInsideEditorUi(e.target as Element | null)) {
         return;
       }
+
+      const secTarget = findEditableSectionTarget(e.target);
+      if (secTarget) {
+        setHoveredSection({
+          el: secTarget,
+          rect: secTarget.getBoundingClientRect(),
+          key: getSectionKey(secTarget),
+          label: getSectionLabel(secTarget),
+        });
+      } else {
+        setHoveredSection(null);
+      }
+
       if (activeTextRef.current && e.target === activeTextRef.current.el) {
         setHoverTarget(null);
         return;
@@ -442,7 +685,10 @@ export function VisualEditorProvider({
         setHoverTarget({
           rect: textTarget.getBoundingClientRect(),
           kind: "text",
-          label: textTarget.tagName === "A" ? "Edit Link / Text" : "Edit Text",
+          label:
+            textTarget.tagName === "A" || textTarget.closest("a")
+              ? "Edit Link / Text"
+              : "Edit Text / Add Link",
         });
         return;
       }
@@ -516,8 +762,11 @@ export function VisualEditorProvider({
         captureOriginalSnapshot(textTarget, originalsRef.current);
         const scopePath = getElementScopePath(textTarget, currentPagePath);
         const elementKey = getElementKey(textTarget);
-        const isLink = textTarget.tagName === "A";
-        const href = isLink ? textTarget.getAttribute("href") || "" : "";
+        const closestAnchor = textTarget.tagName === "A" ? textTarget : textTarget.closest("a");
+        const isLink = Boolean(closestAnchor);
+        const href = closestAnchor
+          ? closestAnchor.getAttribute("href") || ""
+          : textTarget.getAttribute("data-ve-href") || "";
 
         textTarget.setAttribute("contenteditable", "true");
         textTarget.style.outline = "2px solid #88213B";
@@ -537,6 +786,7 @@ export function VisualEditorProvider({
           scopePath,
           initialText: (textTarget.innerText || "").trim(),
           isLink,
+          initialHref: href,
           href,
           initialStyle: currentStyle,
           style: { ...currentStyle },
@@ -574,6 +824,7 @@ export function VisualEditorProvider({
 
     const handleScroll = () => {
       setHoverTarget(null);
+      setHoveredSection(null);
       if (activeTextRef.current) {
         setActiveText((prev) =>
           prev ? { ...prev, rect: prev.el.getBoundingClientRect() } : null
@@ -684,6 +935,114 @@ export function VisualEditorProvider({
         {children}
       </div>
 
+      {/* Section Hover Outline & Action Bar (Edit Mode only) */}
+      {isEditMode && hoveredSection && !activeImage && (
+        <>
+          <div
+            data-ve-ui="true"
+            style={{
+              position: "fixed",
+              top: Math.max(56, hoveredSection.rect.top),
+              left: Math.max(0, hoveredSection.rect.left),
+              width: hoveredSection.rect.width,
+              height: Math.min(
+                hoveredSection.rect.height,
+                Math.max(40, window.innerHeight - Math.max(56, hoveredSection.rect.top))
+              ),
+              pointerEvents: "none",
+              zIndex: 99988,
+            }}
+            className="border-2 border-dashed border-[#88213B]/45"
+          />
+          <div
+            data-ve-ui="true"
+            style={{
+              position: "fixed",
+              top: Math.max(60, hoveredSection.rect.top + 8),
+              right: Math.max(12, window.innerWidth - hoveredSection.rect.right + 8),
+              zIndex: 99993,
+            }}
+            className="flex flex-wrap items-center gap-1 bg-slate-950/95 text-white px-2.5 py-1.5 rounded-xl shadow-xl border border-slate-700 text-[11px] font-semibold backdrop-blur-xs"
+          >
+            <span className="inline-flex items-center gap-1 pr-2 mr-1 border-r border-slate-700 text-rose-300 max-w-[160px] truncate">
+              <Layers className="w-3 h-3 shrink-0" />
+              <span className="truncate">{hoveredSection.label}</span>
+            </span>
+
+            <button
+              type="button"
+              title="Move Section Up"
+              onClick={() => handleMoveSection(hoveredSection.el, "up")}
+              className="p-1 rounded-md hover:bg-slate-800 text-slate-200 hover:text-white transition-colors"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              title="Move Section Down"
+              onClick={() => handleMoveSection(hoveredSection.el, "down")}
+              className="p-1 rounded-md hover:bg-slate-800 text-slate-200 hover:text-white transition-colors"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              title="Copy Section"
+              onClick={() => handleCopyOrCutSection(hoveredSection.el, "copy")}
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-slate-800 text-slate-200 hover:text-white transition-colors"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Copy</span>
+            </button>
+
+            <button
+              type="button"
+              title="Cut Section (Move to another position/page)"
+              onClick={() => handleCopyOrCutSection(hoveredSection.el, "cut")}
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-slate-800 text-amber-300 hover:text-amber-200 transition-colors"
+            >
+              <Scissors className="w-3 h-3" />
+              <span>Cut</span>
+            </button>
+
+            {sectionClipboard && (
+              <>
+                <button
+                  type="button"
+                  title={`Paste "${sectionClipboard.label}" Above`}
+                  onClick={() => handlePasteSection(hoveredSection.el, "before")}
+                  className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-emerald-600/90 hover:bg-emerald-500 text-white transition-colors"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  <span>Paste ↑</span>
+                </button>
+                <button
+                  type="button"
+                  title={`Paste "${sectionClipboard.label}" Below`}
+                  onClick={() => handlePasteSection(hoveredSection.el, "after")}
+                  className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-emerald-600/90 hover:bg-emerald-500 text-white transition-colors"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  <span>Paste ↓</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              title="Remove Section"
+              onClick={() => handleRemoveSection(hoveredSection.el)}
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-red-600/80 text-red-300 hover:text-white transition-colors"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Remove</span>
+            </button>
+          </div>
+        </>
+      )}
+
       {/* Hover Highlight Box (Edit Mode only) */}
       {isEditMode && hoverTarget && (
         <div
@@ -789,22 +1148,31 @@ export function VisualEditorProvider({
             />
           </div>
 
-          {activeText.isLink && (
-            <div className="flex items-center gap-1 pr-1.5 border-r border-slate-700">
-              <Link2 className="w-3.5 h-3.5 text-rose-300 shrink-0" />
-              <input
-                type="text"
-                value={activeText.href}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  activeText.el.setAttribute("href", val);
-                  setActiveText((prev) => (prev ? { ...prev, href: val } : null));
-                }}
-                placeholder="/path"
-                className="w-28 bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] text-white focus:outline-none focus:border-rose-400"
-              />
-            </div>
-          )}
+          {/* Universal Link URL Input (works on links, buttons, and any text element) */}
+          <div className="flex items-center gap-1 pr-1.5 border-r border-slate-700">
+            <Link2 className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+            <input
+              type="text"
+              value={activeText.href}
+              onChange={(e) => {
+                const val = e.target.value;
+                const anchor =
+                  activeText.el.tagName === "A"
+                    ? activeText.el
+                    : activeText.el.closest("a");
+                if (anchor) {
+                  anchor.setAttribute("href", val);
+                } else if (val.trim()) {
+                  activeText.el.setAttribute("data-ve-href", val);
+                } else {
+                  activeText.el.removeAttribute("data-ve-href");
+                }
+                setActiveText((prev) => (prev ? { ...prev, href: val } : null));
+              }}
+              placeholder="Add/Edit link (/path or https://...)"
+              className="w-40 bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] text-white focus:outline-none focus:border-rose-400"
+            />
+          </div>
 
           <button
             type="button"
