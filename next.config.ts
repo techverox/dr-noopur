@@ -1,6 +1,15 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingExcludes: {
+    "/**": [
+      "./public/images/**",
+      "./public/uploads/**",
+      "./Photos/**",
+      "./extra/**",
+      "./docs/**",
+    ],
+  },
   serverExternalPackages: [
     "firebase-admin",
     "firebase-admin/app",
