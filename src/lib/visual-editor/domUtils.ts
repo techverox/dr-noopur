@@ -335,6 +335,9 @@ export function applySingleOverrideToElement(
       el.style.height = snap?.height || "";
     }
     if (imgCfg.scale !== undefined && imgCfg.scale !== 1) {
+      if (el.parentElement && getComputedStyle(el.parentElement).overflow !== "hidden") {
+        el.parentElement.style.overflow = "hidden";
+      }
       el.style.transform = `scale(${imgCfg.scale})`;
       el.style.transformOrigin = imgCfg.objectPosition || "center";
     } else {
