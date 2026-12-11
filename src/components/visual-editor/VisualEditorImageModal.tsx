@@ -7,12 +7,15 @@ import {
   RotateCcw,
   EyeOff,
   Eye,
-  Maximize2,
   Check,
   Loader2,
   Image as ImageIcon,
   ZoomIn,
+  ZoomOut,
   Move,
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
 } from "lucide-react";
 import { VisualImageConfig } from "@/types/visualEditor";
 import { compressImageFile } from "@/lib/utils/compressImage";
@@ -26,14 +29,6 @@ interface VisualEditorImageModalProps {
   onSaveDraft: (config: VisualImageConfig) => Promise<void>;
   onResetOriginal: () => Promise<void>;
 }
-
-const POSITIONS = [
-  { label: "Center", value: "50% 50%" },
-  { label: "Top", value: "50% 10%" },
-  { label: "Bottom", value: "50% 90%" },
-  { label: "Left", value: "10% 50%" },
-  { label: "Right", value: "90% 50%" },
-];
 
 function parseObjectPosition(pos?: string): { x: number; y: number } {
   if (!pos) return { x: 50, y: 50 };
@@ -76,6 +71,8 @@ export default function VisualEditorImageModal({
   const [width, setWidth] = useState(initialConfig.width || "");
   const [height, setHeight] = useState(initialConfig.height || "");
   const [hidden, setHidden] = useState(Boolean(initialConfig.hidden));
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
   const [isDragging, setIsDragging] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -85,7 +82,12 @@ export default function VisualEditorImageModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewBoxRef = useRef<HTMLDivElement>(null);
-  const panStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
+  const panStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
 
   const objectPosition = `${Math.round(posX)}% ${Math.round(posY)}%`;
 
@@ -93,6 +95,9 @@ export default function VisualEditorImageModal({
   const targetW = containerSize?.width || 560;
   const targetH = containerSize?.height || 320;
   const aspectRatio = Math.max(0.4, Math.min(3.5, targetW / targetH));
+
+  const clampScale = (val: number) =>
+    Math.round(Math.min(2.5, Math.max(0.5, val)) * 100) / 100;
 
   const handleFileUpload = async (rawFile: File) => {
     setError(null);
@@ -156,6 +161,13 @@ export default function VisualEditorImageModal({
     panStartRef.current = null;
   };
 
+  const handleWheelZoom = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (hidden || !src) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.05 : -0.05;
+    setScale((prev) => clampScale(prev + delta));
+  };
+
   const handleApply = async () => {
     setError(null);
     setIsSaving(true);
@@ -198,7 +210,7 @@ export default function VisualEditorImageModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -206,7 +218,7 @@ export default function VisualEditorImageModal({
             <span className="font-semibold text-sm">Edit Image</span>
             {containerSize && (
               <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
-                Container: {containerSize.width} × {containerSize.height} px
+                {containerSize.width} × {containerSize.height} px
               </span>
             )}
           </div>
@@ -227,8 +239,8 @@ export default function VisualEditorImageModal({
             </div>
           )}
 
-          {/* Container-Matched Preview + Drag to Reposition + Drop Zone */}
-          <div className="bg-slate-100 rounded-xl p-3 border border-slate-200 flex flex-col items-center">
+          {/* Interactive Container-Matched Preview */}
+          <div className="bg-slate-100 rounded-xl p-3 border border-slate-200 flex flex-col items-center gap-2.5">
             <div
               ref={previewBoxRef}
               onDragOver={(e) => {
@@ -246,13 +258,14 @@ export default function VisualEditorImageModal({
               onMouseMove={handlePanMove}
               onMouseUp={handlePanEnd}
               onMouseLeave={handlePanEnd}
+              onWheel={handleWheelZoom}
               style={{
                 aspectRatio: `${aspectRatio}`,
                 maxHeight: "340px",
                 width: aspectRatio >= 1 ? "100%" : "auto",
                 height: aspectRatio < 1 ? "320px" : "auto",
               }}
-              className={`relative rounded-lg bg-white border-2 overflow-hidden flex items-center justify-center transition-colors select-none ${
+              className={`relative rounded-lg bg-slate-200/70 border-2 overflow-hidden flex items-center justify-center transition-colors select-none ${
                 isDragging
                   ? "border-dashed border-[#88213B] bg-rose-50/60"
                   : isPanning
@@ -267,7 +280,7 @@ export default function VisualEditorImageModal({
                   <EyeOff className="w-7 h-7 mx-auto text-amber-500" />
                   <p className="font-semibold">Image Hidden</p>
                   <p className="text-[11px] text-slate-400">
-                    Click &quot;Show&quot; or upload a new image to restore it.
+                    Click &quot;Show Image&quot; or upload a new photo to restore.
                   </p>
                 </div>
               ) : src ? (
@@ -285,13 +298,13 @@ export default function VisualEditorImageModal({
                   className="w-full h-full pointer-events-none"
                 />
               ) : (
-                <span className="text-xs text-slate-400">No image selected</span>
+                <span className="text-xs text-slate-400">Drop or upload an image</span>
               )}
 
               {src && !hidden && !isUploading && (
-                <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-slate-900/70 text-white text-[10px] font-medium flex items-center gap-1 pointer-events-none">
+                <div className="absolute bottom-2 left-2 px-2 py-1 rounded-md bg-slate-900/70 text-white text-[10px] font-medium flex items-center gap-1 pointer-events-none">
                   <Move className="w-3 h-3" />
-                  <span>Drag image to adjust position</span>
+                  <span>Drag to move • Scroll to zoom</span>
                 </div>
               )}
 
@@ -302,9 +315,58 @@ export default function VisualEditorImageModal({
                 </div>
               )}
             </div>
+
+            {/* Quick Floating Zoom & Center Bar */}
+            {src && !hidden && (
+              <div className="flex items-center justify-between w-full gap-3 px-1">
+                <div className="flex items-center gap-1.5 flex-1">
+                  <button
+                    type="button"
+                    title="Zoom Out"
+                    onClick={() => setScale((s) => clampScale(s - 0.1))}
+                    className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={50}
+                    max={250}
+                    step={5}
+                    value={Math.round(scale * 100)}
+                    onChange={(e) => setScale(Number(e.target.value) / 100)}
+                    className="flex-1 accent-[#88213B]"
+                  />
+                  <button
+                    type="button"
+                    title="Zoom In"
+                    onClick={() => setScale((s) => clampScale(s + 0.1))}
+                    className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="text-[11px] font-bold text-slate-700 w-10 text-right">
+                    {Math.round(scale * 100)}%
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScale(1);
+                    setPosX(50);
+                    setPosY(50);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
+                >
+                  <Crosshair className="w-3 h-3" />
+                  <span>Center</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Upload & Hide/Show */}
+          {/* Primary Actions: Upload + Hide/Show */}
           <div className="flex items-center gap-2">
             <input
               ref={fileInputRef}
@@ -340,194 +402,133 @@ export default function VisualEditorImageModal({
             </button>
           </div>
 
-          {/* Fit, Focal Presets & Zoom */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Image Fit
-              </label>
-              <div className="flex rounded-lg border border-slate-200 overflow-hidden">
-                {(["cover", "contain", "fill"] as const).map((fit) => (
-                  <button
-                    key={fit}
-                    type="button"
-                    onClick={() => setObjectFit(fit)}
-                    className={`flex-1 py-1.5 text-[11px] font-semibold capitalize transition-colors ${
-                      objectFit === fit
-                        ? "bg-[#88213B] text-white"
-                        : "bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    {fit}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Quick Position
-              </label>
-              <select
-                value={
-                  POSITIONS.find((p) => p.value === objectPosition)?.value || "custom"
-                }
-                onChange={(e) => {
-                  const parsed = parseObjectPosition(e.target.value);
-                  setPosX(parsed.x);
-                  setPosY(parsed.y);
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#88213B]"
-              >
-                {POSITIONS.map((pos) => (
-                  <option key={pos.value} value={pos.value}>
-                    {pos.label}
-                  </option>
-                ))}
-                <option value="custom">Custom ({Math.round(posX)}%, {Math.round(posY)}%)</option>
-              </select>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                  <ZoomIn className="w-3 h-3" />
-                  <span>Zoom ({Math.round(scale * 100)}%)</span>
-                </label>
-                {scale !== 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setScale(1)}
-                    className="text-[10px] font-semibold text-[#88213B] hover:underline"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-              <input
-                type="range"
-                min={100}
-                max={250}
-                step={5}
-                value={Math.round(scale * 100)}
-                onChange={(e) => setScale(Number(e.target.value) / 100)}
-                className="w-full accent-[#88213B]"
-              />
+          {/* Simple Frame Fit Pills */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
+              Image Frame Mode
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { key: "cover" as const, label: "Fill Frame (Crop)" },
+                { key: "contain" as const, label: "Show Full Image" },
+                { key: "fill" as const, label: "Stretch to Fit" },
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setObjectFit(item.key)}
+                  className={`py-2 px-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    objectFit === item.key
+                      ? "bg-[#88213B] border-[#88213B] text-white"
+                      : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Fine Position X / Y & Container Resize */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Horizontal ({Math.round(posX)}%)
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(posX)}
-                onChange={(e) => setPosX(Number(e.target.value))}
-                className="w-full accent-[#88213B]"
-              />
-            </div>
+          {/* Collapsible Advanced Options */}
+          <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-xs font-semibold text-slate-700 transition-colors"
+            >
+              <span>Advanced Options (Resize Container, URL &amp; SEO Alt Text)</span>
+              {showAdvanced ? (
+                <ChevronUp className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              )}
+            </button>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Vertical ({Math.round(posY)}%)
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(posY)}
-                onChange={(e) => setPosY(Number(e.target.value))}
-                className="w-full accent-[#88213B]"
-              />
-            </div>
+            {showAdvanced && (
+              <div className="p-3.5 space-y-3 bg-white border-t border-slate-200">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Height ({height || "Auto"})
+                      </label>
+                      {height && (
+                        <button
+                          type="button"
+                          onClick={() => setHeight("")}
+                          className="text-[10px] font-semibold text-[#88213B] hover:underline"
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="range"
+                      min={100}
+                      max={700}
+                      step={10}
+                      value={parseInt(height, 10) || targetH}
+                      onChange={(e) => setHeight(`${e.target.value}px`)}
+                      className="w-full accent-[#88213B]"
+                    />
+                  </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                  <Maximize2 className="w-3 h-3" />
-                  <span>Height ({height || "Auto"})</span>
-                </label>
-                {height && (
-                  <button
-                    type="button"
-                    onClick={() => setHeight("")}
-                    className="text-[10px] font-semibold text-[#88213B] hover:underline"
-                  >
-                    Auto
-                  </button>
-                )}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Width ({width || "Auto"})
+                      </label>
+                      {width && (
+                        <button
+                          type="button"
+                          onClick={() => setWidth("")}
+                          className="text-[10px] font-semibold text-[#88213B] hover:underline"
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={100}
+                      step={5}
+                      value={parseInt(width, 10) || 100}
+                      onChange={(e) => setWidth(`${e.target.value}%`)}
+                      className="w-full accent-[#88213B]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Image URL
+                    </label>
+                    <input
+                      type="text"
+                      value={src}
+                      onChange={(e) => setSrc(e.target.value)}
+                      placeholder="/images/... or https://..."
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#88213B]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Alt Text (SEO &amp; Accessibility)
+                    </label>
+                    <input
+                      type="text"
+                      value={alt}
+                      onChange={(e) => setAlt(e.target.value)}
+                      placeholder="Describe this image..."
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#88213B]"
+                    />
+                  </div>
+                </div>
               </div>
-              <input
-                type="range"
-                min={100}
-                max={700}
-                step={10}
-                value={parseInt(height, 10) || targetH}
-                onChange={(e) => setHeight(`${e.target.value}px`)}
-                className="w-full accent-[#88213B]"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                  <Maximize2 className="w-3 h-3" />
-                  <span>Width ({width || "Auto"})</span>
-                </label>
-                {width && (
-                  <button
-                    type="button"
-                    onClick={() => setWidth("")}
-                    className="text-[10px] font-semibold text-[#88213B] hover:underline"
-                  >
-                    Auto
-                  </button>
-                )}
-              </div>
-              <input
-                type="range"
-                min={20}
-                max={100}
-                step={5}
-                value={parseInt(width, 10) || 100}
-                onChange={(e) => setWidth(`${e.target.value}%`)}
-                className="w-full accent-[#88213B]"
-              />
-            </div>
-          </div>
-
-          {/* Direct URL & Alt Text */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Image URL
-              </label>
-              <input
-                type="text"
-                value={src}
-                onChange={(e) => setSrc(e.target.value)}
-                placeholder="/images/... or https://..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#88213B]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Alt Text (SEO &amp; Accessibility)
-              </label>
-              <input
-                type="text"
-                value={alt}
-                onChange={(e) => setAlt(e.target.value)}
-                placeholder="Describe this image..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#88213B]"
-              />
-            </div>
+            )}
           </div>
         </div>
 
