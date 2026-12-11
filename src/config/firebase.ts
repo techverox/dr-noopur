@@ -24,6 +24,7 @@ export const COLLECTIONS = {
   LANDING_TEMPLATES: "landingTemplates",
   PAGES: "pages",
   MEDIA: "media",
+  MEDIA_BLOBS: "mediaBlobs",
   SEO_SETTINGS: "seoSettings",
   ANALYTICS_EVENTS: "analyticsEvents",
   ADMIN_USERS: "adminUsers",

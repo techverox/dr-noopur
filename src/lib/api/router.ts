@@ -77,6 +77,7 @@ import * as h_admin_roles__id_ from "@/lib/api/handlers/admin/roles/[id]/route";
 import * as h_admin_subscribers__id_ from "@/lib/api/handlers/admin/subscribers/[id]/route";
 import * as h_admin_users__id_ from "@/lib/api/handlers/admin/users/[id]/route";
 import * as h_forms__id__submit from "@/lib/api/handlers/forms/[id]/submit/route";
+import * as h_media_blob__id_ from "@/lib/api/handlers/media/blob/[id]/route";
 
 export interface RouteMatch {
   pattern: string;
@@ -553,6 +554,12 @@ const ROUTES: RouteMatch[] = [
     segments: ["forms","[id]","submit"],
     isDynamic: true,
     handlers: h_forms__id__submit,
+  },
+  {
+    pattern: "media/blob/[id]",
+    segments: ["media","blob","[id]"],
+    isDynamic: true,
+    handlers: h_media_blob__id_,
   },
 ];
 

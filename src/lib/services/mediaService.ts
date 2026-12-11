@@ -4,6 +4,7 @@ import fsSync from "fs";
 import { getAdminFirestore, getFirebaseAdminApp, getAdminStorage, FieldValue } from "@/lib/firebase/admin";
 import { COLLECTIONS } from "@/config/firebase";
 import { MediaItem, MediaUsageCheckResult, MediaUsageReference } from "@/types";
+import { saveMediaBlobToFirestore, deleteMediaBlobFromFirestore } from "./mediaBlobService";
 import { getAllCmsBlogPostsAdmin, getAllCmsServicesAdmin, getAllCmsPortfolioAdmin, getAllCmsTeamMembersAdmin, getAllCmsTestimonialsAdmin, getCmsSiteSettings } from "./cmsService";
 
 // ==========================================
@@ -942,6 +943,12 @@ export async function deleteMediaAsset(
     }
   }
 
+  // Delete Firestore blob if stored in mediaBlobs
+  if (item.storagePath?.startsWith("firestore-blob://")) {
+    const blobId = item.storagePath.replace("firestore-blob://", "");
+    await deleteMediaBlobFromFirestore(blobId).catch(() => {});
+  }
+
   // Delete from Firestore
   const adminDb = getAdminFirestore();
   if (adminDb) {
@@ -1129,8 +1136,9 @@ export async function uploadMediaFile({
     }
   }
 
-  // 7. Fallback to local uploads directory if not stored in cloud
-  if (!storedInCloud) {
+  // 7. Fallback to local uploads directory on writable filesystems (non-Vercel)
+  let storedInDisk = false;
+  if (!storedInCloud && !process.env.VERCEL) {
     try {
       const targetDir = path.join(process.cwd(), "public", "uploads", "media");
       await fs.mkdir(targetDir, { recursive: true });
@@ -1138,13 +1146,32 @@ export async function uploadMediaFile({
       await fs.writeFile(targetFilePath, finalBuffer);
       publicUrl = relativeUploadPath;
       storagePath = `public/uploads/media/${safeFileName}`;
+      storedInDisk = true;
     } catch (fsError) {
-      console.error("[uploadMediaFile] Local disk write error:", fsError);
-      return {
-        success: false,
-        error: "Failed to persist uploaded file to storage.",
-      };
+      console.warn("[uploadMediaFile] Local disk write failed, falling back to Firestore blob:", fsError);
     }
+  }
+
+  // 8. Serverless-safe fallback: persist binary blob in Firestore
+  let storedInFirestore = false;
+  if (!storedInCloud && !storedInDisk) {
+    try {
+      const blobId = await saveMediaBlobToFirestore(finalBuffer, normalizedMime, safeFileName);
+      if (blobId) {
+        publicUrl = `/api/media/blob/${blobId}`;
+        storagePath = `firestore-blob://${blobId}`;
+        storedInFirestore = true;
+      }
+    } catch (blobError) {
+      console.error("[uploadMediaFile] Firestore blob write error:", blobError);
+    }
+  }
+
+  if (!storedInCloud && !storedInDisk && !storedInFirestore) {
+    return {
+      success: false,
+      error: "Failed to persist uploaded file to storage.",
+    };
   }
 
   // 6. Register Media Document in Firestore

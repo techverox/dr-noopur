@@ -5,8 +5,7 @@ import {
   updateImageSlot,
   resetAllImageSlotsToDefault,
 } from "@/lib/services/imageSlotsService";
-import path from "path";
-import fs from "fs/promises";
+import { uploadMediaFile } from "@/lib/services/mediaService";
 
 export async function GET(req: NextRequest) {
   try {
@@ -110,19 +109,25 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Generate filename: slot-XX-[timestamp].[ext]
       const buffer = Buffer.from(await file.arrayBuffer());
-      const ext = path.extname(file.name) || ".jpg";
       const slotPad = slotNumber < 10 ? `0${slotNumber}` : `${slotNumber}`;
-      const fileName = `slot-${slotPad}-${Date.now()}${ext}`;
+      const uploadRes = await uploadMediaFile({
+        buffer,
+        fileName: file.name || `slot-${slotPad}.jpg`,
+        mimeType: file.type || "image/jpeg",
+        altText: altText || "",
+        title: `Image Slot #${slotNumber}`,
+        uploadedBy: "admin",
+      });
 
-      const uploadDir = path.join(process.cwd(), "public", "uploads", "slots");
-      await fs.mkdir(uploadDir, { recursive: true });
+      if (!uploadRes.success || !uploadRes.item?.url) {
+        return NextResponse.json(
+          { success: false, error: uploadRes.error || "File upload failed" },
+          { status: 400 }
+        );
+      }
 
-      const filePath = path.join(uploadDir, fileName);
-      await fs.writeFile(filePath, buffer);
-
-      const publicUrl = `/uploads/slots/${fileName}`;
+      const publicUrl = uploadRes.item.url;
 
       const updated = await updateImageSlot({
         slotNumber,
